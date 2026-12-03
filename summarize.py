@@ -33,22 +33,53 @@ CARDS_PROMPT = """Ниже конспект лекции. Составь 15-20 �
 {notes}"""
 
 
-def make_cards(md_path):
+TASKS_MODEL = "claude-sonnet-5-5"
+
+TASKS_PROMPT = """Ниже конспект лекции. Составь 5 тренировочных задач по его материалу
+с подробным пошаговым решением. Задачи должны опираться на определения и формулы
+из конспекта и идти по нарастанию сложности.
+Формулы пиши в LaTeX ($...$ для строчных, $$...$$ для отдельных).
+Используй только стандартные команды, которые понимает KaTeX (например, \\cdot, \\frac,
+\\nabla, \\partial, \\bar, \\sum, \\int, \\sqrt, \\vec, \\mathbf). Нестандартные команды,
+собственные макросы (\\newcommand, \\def) и пакеты запрещены.
+Формат строго для каждой задачи:
+
+### Задача N
+**Условие:** ...
+
+**Решение:** ...
+
+**Ответ:** ...
+
+Пиши на языке конспекта. Больше ничего не выводи.
+
+Конспект:
+{notes}"""
+
+
+def make_from_notes(md_path, prompt, suffix, model):
     load_dotenv()
     client = anthropic.Anthropic()
     notes = md_path.read_text(encoding="utf-8")
     response = client.messages.create(
-        model=MODEL,
+        model=model,
         max_tokens=MAX_TOKENS,
-        messages=[{"role": "user",
-                   "content": CARDS_PROMPT.format(notes=notes)}],
+        messages=[{"role": "user", "content": prompt.format(notes=notes)}],
     )
     text = "".join(b.text for b in response.content if b.type == "text")
     if response.stop_reason == "max_tokens":
-        print("Внимание: карточки обрезаны по max_tokens.")
-    out = md_path.with_name(md_path.stem + "_cards.md")
+        print("Внимание: ответ обрезан по max_tokens.")
+    out = md_path.with_name(md_path.stem + suffix)
     out.write_text(text, encoding="utf-8")
     print(f"Готово: {out}")
+
+
+def make_cards(md_path):
+    make_from_notes(md_path, CARDS_PROMPT, "_cards.md", MODEL)
+
+
+def make_tasks(md_path):
+    make_from_notes(md_path, TASKS_PROMPT, "_tasks.md", TASKS_MODEL)
 
 
 def chunks(pdf_path):
@@ -87,14 +118,20 @@ def summarize_chunk(client, start, end, total, pdf_bytes):
 
 
 def main():
-    if len(sys.argv) != 2:
-        sys.exit("Использование: python summarize.py lecture.pdf  |  "
-                 "python summarize.py notes.md")
+    if len(sys.argv) not in (2, 3):
+        sys.exit("Использование:\n"
+                 "  python summarize.py lecture.pdf\n"
+                 "  python summarize.py notes.md [cards|tasks]")
     pdf = Path(sys.argv[1])
     if not pdf.is_file():
         sys.exit(f"Файл не найден: {pdf}")
     if pdf.suffix.lower() == ".md":
-        return make_cards(pdf)
+        mode = sys.argv[2] if len(sys.argv) == 3 else "cards"
+        if mode == "cards":
+            return make_cards(pdf)
+        if mode == "tasks":
+            return make_tasks(pdf)
+        sys.exit("Режим должен быть cards или tasks")
 
     load_dotenv()  # ANTHROPIC_API_KEY из .env
     client = anthropic.Anthropic()
