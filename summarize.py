@@ -17,6 +17,40 @@ PROMPT = """Составь структурированный конспект �
 Это фрагмент (страницы {start}-{end} из {total}); не добавляй общее введение и заключение."""
 
 
+CARDS_PROMPT = """Ниже конспект лекции. Составь 15-20 карточек для самопроверки.
+Основа карточек: определения и формулы из конспекта, без выдумок.
+Формулы пиши в LaTeX ($...$ для строчных, $$...$$ для отдельных).
+Формат строго для каждой карточки:
+
+### Карточка N
+**Вопрос:** ...
+
+**Ответ:** ...
+
+Пиши на языке конспекта. Больше ничего не выводи.
+
+Конспект:
+{notes}"""
+
+
+def make_cards(md_path):
+    load_dotenv()
+    client = anthropic.Anthropic()
+    notes = md_path.read_text(encoding="utf-8")
+    response = client.messages.create(
+        model=MODEL,
+        max_tokens=MAX_TOKENS,
+        messages=[{"role": "user",
+                   "content": CARDS_PROMPT.format(notes=notes)}],
+    )
+    text = "".join(b.text for b in response.content if b.type == "text")
+    if response.stop_reason == "max_tokens":
+        print("Внимание: карточки обрезаны по max_tokens.")
+    out = md_path.with_name(md_path.stem + "_cards.md")
+    out.write_text(text, encoding="utf-8")
+    print(f"Готово: {out}")
+
+
 def chunks(pdf_path):
     reader = PdfReader(str(pdf_path))
     total = len(reader.pages)
@@ -54,10 +88,13 @@ def summarize_chunk(client, start, end, total, pdf_bytes):
 
 def main():
     if len(sys.argv) != 2:
-        sys.exit("Использование: python summarize.py lecture.pdf")
+        sys.exit("Использование: python summarize.py lecture.pdf  |  "
+                 "python summarize.py notes.md")
     pdf = Path(sys.argv[1])
     if not pdf.is_file():
         sys.exit(f"Файл не найден: {pdf}")
+    if pdf.suffix.lower() == ".md":
+        return make_cards(pdf)
 
     load_dotenv()  # ANTHROPIC_API_KEY из .env
     client = anthropic.Anthropic()
